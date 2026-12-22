@@ -37,6 +37,10 @@ SETTINGS_HEADERS = (
     'Значение по умолчанию',
 )
 SETTINGS_COLUMNS = len(SETTINGS_HEADERS)
+
+# Ширины столбцов таблицы уставок (в см) — здесь их и нужно менять.
+# Порядок колонок: Наименование, Значение / Диапазон, Ед. изм., Шаг,
+# Значение по умолчанию.
 SETTINGS_SPEC = (
     r'>{\raggedright\arraybackslash}m{4.4cm}'
     r'>{\centering\arraybackslash}m{3.2cm}'
@@ -57,17 +61,29 @@ SIGNALS_HEADERS = (
     'Пуск РАС',
 )
 SIGNALS_COLUMNS = len(SIGNALS_HEADERS)
+
+# Ширины столбцов таблицы сигналов (в см) — здесь их и нужно менять.
+# Порядок колонок: Сигнал, Наименование сигнала на ФСУ, Дискр. вх.,
+# Вых. реле, СД, ФК, Журнал, РАС, Пуск РАС.
+# Столбец «Наименование сигнала на ФСУ» при SHOW_FSU_COLUMN = False
+# убирается автоматически — его ширину можно не учитывать.
 SIGNALS_SPEC = (
     r'>{\raggedright\arraybackslash}m{4.6cm}'
     r'>{\raggedright\arraybackslash}m{3.4cm}'
-    r'>{\centering\arraybackslash}m{1.5cm}'
-    r'>{\centering\arraybackslash}m{1.4cm}'
-    r'>{\centering\arraybackslash}m{1.5cm}'
-    r'>{\centering\arraybackslash}m{0.8cm}'
-    r'>{\centering\arraybackslash}m{0.8cm}'
-    r'>{\centering\arraybackslash}m{0.8cm}'
-    r'>{\centering\arraybackslash}m{1.0cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.55cm}'
+    r'>{\centering\arraybackslash}m{1.6cm}'
 )
+
+# Заполнять ли таблицу на всю полосу набора.
+# False — ширины столбцов берутся из SETTINGS_SPEC / SIGNALS_SPEC как есть
+#         (уменьшаются, только если таблица не помещается);
+# True  — колонки пропорционально растягиваются на всю ширину полосы.
+FILL_PAGE_WIDTH = False
 
 # Показывать столбец «Наименование сигнала на ФСУ» в таблице сигналов.
 # False — столбец убирается из шапки, данных и спецификации таблицы.
@@ -572,6 +588,7 @@ class Manual:
             build_body=build_body,
             headers=SIGNALS_HEADERS,
             default_spec=SIGNALS_SPEC,
+            use_default_spec=True,
             skip_column=skip_column,
             skip_header=SIGNAL_FSU_HEADER,
             page_landscape=SIGNALS_PAGE_LANDSCAPE,
@@ -696,7 +713,7 @@ class Manual:
     def _apply_tables(self, content, tag_start, tag_end, build_body, headers,
                       default_spec, use_default_spec=False, skip_column=None,
                       page_landscape=None, skip_header=None,
-                      use_default_headers=False):
+                      use_default_headers=False, stretch=None):
         """Обновляет содержимое блоков тегов и оформляет таблицы.
 
         Теги остаются на своих местах: заменяются только строки данных между
@@ -722,7 +739,8 @@ class Manual:
                                                       default_spec, available,
                                                       use_default_spec, skip_column,
                                                       skip_header,
-                                                      use_default_headers)
+                                                      use_default_headers,
+                                                      stretch)
             if rebuilt is None:
                 continue
 
@@ -1154,14 +1172,21 @@ class Manual:
         return round(sum(widths) + 2 * sep_cm * columns + rules_cm, 3)
 
     @classmethod
-    def _fit_table_width(cls, spec_lines, columns, tabcolsep, available_cm):
+    def _fit_table_width(cls, spec_lines, columns, tabcolsep, available_cm,
+                        stretch=None):
         """Подгоняет таблицу под полосу набора.
 
         Сначала уменьшается отступ между колонками, затем при
         необходимости пропорционально уменьшаются ширины колонок.
 
+        При ``stretch`` = False ширины из спецификации не трогаются:
+        таблица занимает столько места, сколько задано, и не выходит
+        за полосу набора.
+
         Возвращает (строки спецификации, отступ в pt).
         """
+        if stretch is None:
+            stretch = FILL_PAGE_WIDTH
         widths = cls._column_widths(spec_lines)
         if not widths or not available_cm:
             return spec_lines, tabcolsep
@@ -1176,6 +1201,9 @@ class Manual:
             target = (available_cm - 2 * step * 0.0353 * columns - rules_cm
                       - cls.WIDTH_TOLERANCE)
             if target >= current:
+                if not stretch:
+                    # Ширины заданы явно — оставляем как есть
+                    return spec_lines, round(step, 1)
                 # Свободное место есть — растягиваем таблицу на всю полосу
                 new_widths = cls._stretch_widths(widths, target)
                 Logger.info(f"Ширина таблицы подогнана под полосу: "
@@ -1297,7 +1325,7 @@ class Manual:
     def _rebuild_region(self, lines, begin, end, blocks, build_body, headers,
                         default_spec, available_cm, use_default_spec=False,
                         skip_column=None, skip_header=None,
-                        use_default_headers=False):
+                        use_default_headers=False, stretch=None):
         """Пересобирает таблицу приложения в стиле latex_table_format.tex.
 
         Возвращает новые строки таблицы либо None, если пересборка не
@@ -1353,7 +1381,8 @@ class Manual:
         # Ширина колонок и отступы — чтобы таблица не выходила за полосу
         tabcolsep = self._current_tabcolsep(lines, begin, end)
         spec_lines, tabcolsep = self._fit_table_width(spec_lines, columns,
-                                                      tabcolsep, available_cm)
+                                                      tabcolsep, available_cm,
+                                                      stretch)
         # вертикальные линии в таблицах не рисуем
         spec_lines = self._strip_vertical_rules(spec_lines)
 
