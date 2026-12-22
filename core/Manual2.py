@@ -42,17 +42,17 @@ SETTINGS_COLUMNS = len(SETTINGS_HEADERS)
 # Порядок колонок: Наименование, Значение / Диапазон, Ед. изм., Шаг,
 # Значение по умолчанию.
 SETTINGS_SPEC = (
-    r'>{\raggedright\arraybackslash}m{4.4cm}'
-    r'>{\centering\arraybackslash}m{3.2cm}'
+    r'>{\raggedright\arraybackslash}m{4.5cm}'
+    r'>{\centering\arraybackslash}m{4.5cm}'
     r'>{\centering\arraybackslash}m{2.2cm}'
-    r'>{\centering\arraybackslash}m{1.7cm}'
-    r'>{\centering\arraybackslash}m{4.1cm}'
+    r'>{\centering\arraybackslash}m{2.0cm}'
+    r'>{\centering\arraybackslash}m{3.0cm}'
 )
 
 SIGNALS_HEADERS = (
     'Сигнал',
     'Наименование сигнала на ФСУ',
-    'Дискр. вх.',
+    'Дискр. входы',
     'Вых. реле',
     'СД',
     'ФК',
@@ -97,9 +97,9 @@ SIGNAL_FSU_HEADER = 'наименование сигнал'
 
 COLOR_HEADER = 'unimain'
 COLOR_GROUP_1 = 'unimain!15'
-COLOR_GROUP_2 = 'unimain!8'
-COLOR_ROW_ODD = 'unimain!6'
-COLOR_ROW_EVEN = 'unimain!3'
+COLOR_GROUP_2 = 'unimain!12'
+COLOR_ROW_ODD = 'unimain!8'
+COLOR_ROW_EVEN = 'unimain!2'
 
 # Параметры вёрстки таблицы (см. latex_table_format.tex)
 TABLE_EXTRAROWHEIGHT = '0.03cm'
