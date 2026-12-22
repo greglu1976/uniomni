@@ -1,8 +1,18 @@
 # Manual2.py
 # Класс, представляющий руководство по эксплуатации: обновление таблиц
 # уставок, суммарной таблицы сигналов и перечня сокращений в latex-проекте.
+#
+# Оформление таблиц приложений приведено к стилю из latex_table_format.tex
+# (booktabs + colortbl, шапка unimain, повтор шапки на новых страницах).
+#
+# Главное правило: теги '%===m>' / '%===m' / '%===t2' остаются на своих
+# местах. Меняется только содержимое между ними и служебные части longtable
+# (шапка, повтор шапки, нижние колонтитулы). Вложенные longtable не
+# появляются: таблица всегда пересобирается целиком, а теги остаются
+# внутри неё на своих местах.
 
 import os
+import re
 from pathlib import Path
 
 from core.SettingBlanc2 import SettingBlanc
@@ -16,6 +26,64 @@ from utils.latex import (escape_latex, escape_name, format_mark, format_numeric,
 START_SETTINGS_TAG = '%===m>'
 END_SETTINGS_TAG = '%===m\n'
 SUMM_TABLE_TAG = '%===t2\n'
+
+# ------------------------------------- оформление (см. latex_table_format.tex)
+
+SETTINGS_HEADERS = (
+    'Наименование',
+    'Значение / Диапазон',
+    'Ед. изм.',
+    'Шаг',
+    'Значение по умолчанию',
+)
+SETTINGS_COLUMNS = len(SETTINGS_HEADERS)
+SETTINGS_SPEC = (
+    r'|>{\raggedright\arraybackslash}m{5.3cm}'
+    r'|>{\centering\arraybackslash}m{3.3cm}'
+    r'|>{\centering\arraybackslash}m{4.2cm}'
+    r'|>{\centering\arraybackslash}m{1.8cm}'
+    r'|>{\centering\arraybackslash}m{1cm}|'
+)
+
+SIGNALS_HEADERS = (
+    'Полное наименование сигналов',
+    'Наименование сигналов на ФСУ',
+    'Дискретные входы',
+    'Выходные реле',
+    'Светодиоды',
+    'ФК',
+    'РС',
+    'РАС',
+    'Пуск РАС',
+)
+SIGNALS_COLUMNS = len(SIGNALS_HEADERS)
+SIGNALS_SPEC = (
+    r'|>{\raggedright\arraybackslash}m{4.6cm}'
+    r'|>{\raggedright\arraybackslash}m{3.4cm}'
+    r'|>{\centering\arraybackslash}m{1.5cm}'
+    r'|>{\centering\arraybackslash}m{1.4cm}'
+    r'|>{\centering\arraybackslash}m{1.5cm}'
+    r'|>{\centering\arraybackslash}m{0.8cm}'
+    r'|>{\centering\arraybackslash}m{0.8cm}'
+    r'|>{\centering\arraybackslash}m{0.8cm}'
+    r'|>{\centering\arraybackslash}m{1.0cm}|'
+)
+
+COLOR_HEADER = 'unimain'
+COLOR_GROUP_1 = 'unimain!15'
+COLOR_GROUP_2 = 'unimain!8'
+COLOR_ROW_ODD = 'unimain!6'
+COLOR_ROW_EVEN = 'unimain!3'
+
+# Параметры вёрстки таблицы (см. latex_table_format.tex)
+TABLE_EXTRAROWHEIGHT = '0.08cm'
+TABLE_ARRAYSTRETCH = '1.25'
+TABLE_TABCOLSEP = '8pt'
+
+_RE_CAPTION = re.compile(r'\\caption\s*\{')
+_RE_CAPTION_STAR = re.compile(r'\\caption\*')
+_RE_ROWCOLOR_ONLY = re.compile(r'^\s*\\rowcolor\s*\{[^{}]*\}\s*$')
+
 
 class Manual:
     """Руководство по эксплуатации (РЭ) в формате latex."""
@@ -41,40 +109,326 @@ class Manual:
         with open(path, 'r', encoding='utf-8') as file:
             return file.readlines()
 
+    # ---------------------------------------------- вспомогательные разборы
+
+    @staticmethod
+    def _unwrap_command(text, command, argument=1):
+        """Достаёт содержимое аргумента команды \\cmd{...}.
+
+        ``argument`` — номер пары фигурных скобок (1 — первый, 2 — второй).
+        Для \\textcolor{цвет}{текст} нужен второй аргумент.
+        """
+        token = '\\' + command
+        result = []
+        index = 0
+        while True:
+            position = text.find(token, index)
+            if position < 0:
+                result.append(text[index:])
+                break
+            result.append(text[index:position])
+
+            cursor = position + len(token)
+            found = None
+            for _ in range(argument):
+                brace = text.find('{', cursor)
+                if brace < 0:
+                    found = None
+                    break
+                depth = 0
+                scan = brace
+                while scan < len(text):
+                    if text[scan] == '{':
+                        depth += 1
+                    elif text[scan] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    scan += 1
+                if scan >= len(text):
+                    found = None
+                    break
+                found = (brace + 1, scan)
+                cursor = scan + 1
+
+            if found is None:
+                result.append(text[position:])
+                break
+
+            result.append(text[found[0]:found[1]])
+            index = found[1] + 1
+
+        return ''.join(result)
+
+    @staticmethod
+    def _strip_outer_braces(text):
+        """Снимает внешнюю пару скобок, если она охватывает весь текст."""
+        text = text.strip()
+        if not (text.startswith('{') and text.endswith('}')):
+            return text
+        depth = 0
+        for position, char in enumerate(text):
+            if char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0 and position != len(text) - 1:
+                    return text
+        return text[1:-1].strip()
+
+    @classmethod
+    def _clean_header_cell(cls, cell):
+        """Приводит ячейку шапки к «голому» тексту заголовка."""
+        text = cell.strip()
+        text = text.replace('\\\\', ' ').replace('\\hline', ' ')
+        # \rowcolor{цвет} и \multicolumn оформление, текста не несут
+        text = re.sub(r'\\rowcolor\s*\{[^{}]*\}', ' ', text)
+        text = re.sub(r'\\multicolumn\s*\{[^{}]*\}\s*\{[^{}]*\}', ' ', text)
+        # \textcolor{цвет}{текст} — оставляем текст
+        text = cls._unwrap_command(text, 'textcolor', argument=2)
+        text = cls._unwrap_command(text, 'textbf')
+        text = cls._strip_outer_braces(text)
+        return ' '.join(text.split())
+
+    @staticmethod
+    def _split_row_cells(row):
+        """Делит строку таблицы на ячейки по '&' (экранированный '&' не трогаем)."""
+        return [cell.strip() for cell in re.split(r'(?<!\\)&', row)]
+
+    @staticmethod
+    def _is_hline(line):
+        """Строка состоит только из \\hline."""
+        return line.strip() == '\\hline'
+
+    @staticmethod
+    def _is_rowcolor_only(line):
+        """Строка состоит только из \\rowcolor{...}."""
+        return bool(_RE_ROWCOLOR_ONLY.match(line))
+
+    @staticmethod
+    def _is_booktabs_rule(line):
+        """Строка состоит только из \\toprule / \\midrule / \\bottomrule."""
+        return line.strip() in ('\\toprule', '\\midrule', '\\bottomrule')
+
+    @staticmethod
+    def _is_comment(line):
+        """Комментарий LaTeX."""
+        return line.lstrip().startswith('%')
+
+    @staticmethod
+    def _find_longtable_environments(lines):
+        """Все пары (begin, end) окружений longtable в списке строк."""
+        pattern = re.compile(r'\\begin\s*\{longtable\}|\\end\s*\{longtable\}')
+        stack = []
+        environments = []
+        for index, line in enumerate(lines):
+            for match in pattern.finditer(line):
+                token = match.group(0)
+                if token.startswith('\\begin'):
+                    stack.append(index)
+                elif stack:
+                    environments.append((stack.pop(), index))
+        return environments
+
+    @staticmethod
+    def _enclosing_environment(environments, index):
+        """Наименьшее окружение longtable, содержащее строку с индексом index."""
+        containing = [(begin, end) for begin, end in environments
+                      if begin <= index <= end]
+        if not containing:
+            return None
+        return min(containing, key=lambda item: item[1] - item[0])
+
+    @staticmethod
+    def _caption_text(line, start):
+        """Текст внутри фигурных скобок, начиная с позиции start."""
+        depth = 1
+        position = start
+        while position < len(line) and depth:
+            if line[position] == '{':
+                depth += 1
+            elif line[position] == '}':
+                depth -= 1
+            position += 1
+        if depth:
+            return None
+        return line[start:position - 1]
+
+    @classmethod
+    def _extract_label(cls, lines):
+        """Первая метка \\label{...} из строк."""
+        for line in lines:
+            match = re.search(r'\\label\s*\{([^{}]+)\}', line)
+            if match:
+                return match.group(1).strip()
+        return None
+
+    @classmethod
+    def _extract_caption(cls, lines):
+        """Текст \\caption{...} из строк (без \\hfill и метки)."""
+        for line in lines:
+            match = _RE_CAPTION.search(line)
+            if not match:
+                continue
+            text = cls._caption_text(line, match.end())
+            if text is None:
+                continue
+            text = text.replace(r'\hfill\vspace{-0.5\baselineskip}', '').strip()
+            if text:
+                return text
+        return None
+
+    @staticmethod
+    def _count_table_columns(spec_line):
+        """Число колонок в спецификации longtable."""
+        match = re.search(r'\\begin\s*\{longtable\}\s*\{', spec_line)
+        if not match:
+            return None
+
+        # Содержимое внешней пары скобок спецификации
+        depth = 1
+        start = match.end()
+        position = start
+        while position < len(spec_line):
+            if spec_line[position] == '{':
+                depth += 1
+            elif spec_line[position] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            position += 1
+        if depth:
+            return None
+
+        spec = spec_line[start:position]
+
+        # Делим спецификацию по '|' верхнего уровня
+        parts = []
+        current = []
+        inner = 0
+        for char in spec:
+            if char == '{':
+                inner += 1
+            elif char == '}':
+                inner -= 1
+            if char == '|' and inner == 0:
+                parts.append(''.join(current))
+                current = []
+            else:
+                current.append(char)
+        parts.append(''.join(current))
+
+        columns = sum(1 for part in parts if part.strip())
+        return columns or None
+
+    @staticmethod
+    def _fit_row_to_columns(line, columns):
+        """Приводит строку данных к числу колонок таблицы.
+
+        Строки с \\multicolumn и служебные не трогаем.
+        """
+        if columns is None or '\\multicolumn' in line:
+            return line
+
+        stripped = line.strip()
+        if not stripped or stripped.startswith(('\\end{', '\\begin{', '%')):
+            return line
+        if stripped in ('\\toprule', '\\midrule', '\\bottomrule'):
+            return line
+
+        cells = Manual._split_row_cells(line)
+        if len(cells) == columns:
+            return line
+
+        if len(cells) < columns:
+            # добираем пустыми ячейками, чтобы не было ошибки выравнивания
+            padding = ' & '.join([''] * (columns - len(cells)))
+            return ' & '.join(cells) + ' & ' + padding + r' \\' + '\n'
+
+        Logger.warning(f"В строке таблицы {len(cells)} ячеек вместо {columns}: "
+                       f"лишние отброшены")
+        return ' & '.join(cells[:columns]) + r' \\' + '\n'
+
+    @staticmethod
+    def _fit_body(body, columns):
+        """Приводит все строки данных к числу колонок таблицы."""
+        if columns is None:
+            return body
+        return [Manual._fit_row_to_columns(line, columns) for line in body]
+
+    # ---------------------------------------------- сборка частей longtable
+
+    @staticmethod
+    def _build_header_row(cells):
+        """Шапка longtable: белый жирный текст на фоне unimain."""
+        parts = [r'\textcolor{white}{\textbf{' + cell + r'}}' for cell in cells]
+        return (r'\rowcolor{' + COLOR_HEADER + r'} ' + ' & '.join(parts)
+                + r' \\' + '\n')
+
+    @staticmethod
+    def _build_group_row(text, columns, level=1):
+        """Строка-заголовок подраздела на всю ширину таблицы."""
+        color = COLOR_GROUP_1 if level == 1 else COLOR_GROUP_2
+        return (r'\rowcolor{' + color + r'} \multicolumn{' + str(columns or 1)
+                + r'}{c}{\textbf{' + text + r'}} \\' + '\n')
+
+    @staticmethod
+    def _build_data_row(cells, index):
+        """Строка данных с чередующимся фоном (unimain!6 / unimain!3)."""
+        color = COLOR_ROW_ODD if index % 2 == 0 else COLOR_ROW_EVEN
+        return r'\rowcolor{' + color + r'} ' + ' & '.join(cells) + r' \\' + '\n'
+
+    @staticmethod
+    def _build_continuation_caption(label):
+        """Подпись «Продолжение таблицы …» для новых страниц.
+
+        Если метки в файле нет — подпись без ссылки на \\ref.
+        """
+        if not label:
+            return (r'\caption*{\hspace{3pt}\emph{Продолжение таблицы}'
+                    + r'\hfill\vspace{-0.5\baselineskip}}}\\' + '\n')
+        return (r'\caption*{\hspace{3pt}\emph{Продолжение таблицы \ref{'
+                + label + r'}\hfill\vspace{-0.5\baselineskip}}}\\' + '\n')
+
+    @staticmethod
+    def _build_footer(columns):
+        """Нижний колонтитул страницы таблицы."""
+        return (r'\multicolumn{' + str(columns or 1)
+                + r'}{r}{\small\itshape Продолжение на следующей странице}\\'
+                + '\n')
+
     # ------------------------------------------------------- таблицы уставок
 
-    def _render_latex_settings_block(self, settings_data):
-        """Строки latex-таблицы уставок по данным одного ФБ."""
+    def _render_latex_settings_block(self, settings_data, columns=SETTINGS_COLUMNS):
+        """Строки latex-таблицы уставок по данным одного ФБ.
+
+        Возвращаются только строки данных (и заголовки подразделов):
+        окружение longtable, шапка и колонтитулы остаются в файле
+        приложения на своих местах.
+        """
         def render_row(row):
             suffix = row.get("suffix")
-            parts = [
-                r'\centering ' + escape_name(row.get("col2")),
-                r'\centering ' + with_suffix(parse_note_to_latex(row.get("col3")),
-                                              suffix, SUFFIX_MARKER_LATEX,
-                                              wrap_range=True),
-                r'\centering ' + format_numeric(row.get("col4"), escape_percent=True),
-                r'\centering ' + with_suffix(format_numeric(row.get("col5")),
-                                              suffix, SUFFIX_MARKER_LATEX),
-                r'\centering \arraybackslash ' + with_suffix(
-                    "" if row.get("col6") is None else str(row.get("col6")),
-                    suffix, SUFFIX_MARKER_LATEX),
+            return [
+                escape_name(row.get("col2")),
+                with_suffix(parse_note_to_latex(row.get("col3")),
+                            suffix, SUFFIX_MARKER_LATEX, wrap_range=True),
+                format_numeric(row.get("col4"), escape_percent=True),
+                with_suffix(format_numeric(row.get("col5")),
+                            suffix, SUFFIX_MARKER_LATEX),
+                with_suffix("" if row.get("col6") is None else str(row.get("col6")),
+                            suffix, SUFFIX_MARKER_LATEX),
             ]
-            return ' & '.join(parts) + ' \\\\\n'
-
-        def is_simple(data):
-            return data.get("type") == "simple"
 
         table = []
         if settings_data.get("type") not in ("simple", "complex"):
             Logger.warning(f"Неизвестный тип блока уставок: {settings_data.get('type')}")
             return table
 
-        if is_simple(settings_data):
-            for i, row in enumerate(settings_data.get("rows", [])):
-                if i > 0:
-                    table.append('\\hline\n')
-                table.append(render_row(row))
-            table.append('\\hline\n')
+        if settings_data.get("type") == "simple":
+            for index, row in enumerate(settings_data.get("rows", [])):
+                if index > 0:
+                    table.append('\\midrule\n')
+                table.append(self._build_data_row(render_row(row), index))
             return table
 
         subs = list(settings_data.get("sub_functions", []))
@@ -83,18 +437,23 @@ class Manual:
             subs.insert(0, {"subtitle": settings_data.get("func_name", ""),
                             "rows": settings_data["rows"]})
 
-        for idx, sub in enumerate(subs):
+        row_index = 0
+        for sub in subs:
+            rows = sub.get("rows", [])
+            if not rows:
+                continue
             subtitle = sub.get("subtitle", "")
-            prefix = '' if idx == 0 else '\\hline\n'
-            table.append(prefix + '\\multicolumn{5}{|c|}{ ' + escape_latex(subtitle)
-                         + ' } \\\\ \\hline \n')
+            if subtitle:
+                if table:
+                    table.append('\\midrule\n')
+                table.append(self._build_group_row(escape_latex(subtitle), columns))
+                row_index = 0
+            for row in rows:
+                if row_index > 0:
+                    table.append('\\midrule\n')
+                table.append(self._build_data_row(render_row(row), row_index))
+                row_index += 1
 
-            for i, row in enumerate(sub.get("rows", [])):
-                if i > 0:
-                    table.append('\\hline\n')
-                table.append(render_row(row))
-
-        table.append('\\hline\n')
         return table
 
     def renew_setting_tables_re(self):
@@ -120,70 +479,43 @@ class Manual:
             return
 
         content = self._read_lines(path)
-        new_content = []
-        modified = False
-        i = 0
 
-        while i < len(content):
-            line = content[i]
-
-            if not line.startswith(START_SETTINGS_TAG):
-                new_content.append(line)
-                i += 1
-                continue
-
-            start_line = line
-            i += 1
-
-            # Собираем старое содержимое до закрывающего тега
-            old_block = []
-            closed = False
-            while i < len(content):
-                if content[i] == END_SETTINGS_TAG:
-                    closed = True
-                    break
-                old_block.append(content[i])
-                i += 1
-
-            if not closed:
-                # Незакрытый блок: файл повреждён, оставляем хвост как есть
-                Logger.warning(f"Не найден закрывающий тег {END_SETTINGS_TAG.strip()!r} в {path}")
-                new_content.append(start_line)
-                new_content.extend(old_block)
-                break
-
-            new_content.append(start_line)
-
-            fb, ln = self._parse_start_tag(start_line)
+        def build_body(tag_line):
+            """Строки данных для блока тега (None — оставить как есть)."""
+            fb, ln = self._parse_start_tag(tag_line)
             mapped = mapping.get(fb, '-')
             if mapped == '-':
                 Logger.warning(
                     f"Функциональный блок {fb} ({ln}) есть в описании latex, "
                     f"но отсутствует в файле поддержки устройства")
-                new_content.extend(old_block)
-            else:
-                settings_data = self.setting_blanc.get_table_settings_latex(fb)
-                latex_new = (self._render_latex_settings_block(settings_data)
-                             if settings_data else [])
+                return None
 
-                if not latex_new:
-                    Logger.error(f"Не найдено уставок для ФБ: {fb}, Функция: {ln}.")
-                    new_content.extend(old_block)
-                elif "".join(old_block) != "".join(latex_new):
-                    Logger.info(f"Контент отличается - будет обновлён. "
-                                f"ФБ: {fb}, функция: {ln}, блок: {settings_data.get('func_name')}")
-                    new_content.extend(latex_new)
-                    modified = True
-                else:
-                    Logger.info("Контент не изменился - пропускаем обновление.")
-                    new_content.extend(old_block)
+            settings_data = self.setting_blanc.get_table_settings_latex(fb)
+            if not settings_data:
+                Logger.error(f"Не найдено уставок для ФБ: {fb}, Функция: {ln}.")
+                return None
 
-            new_content.append(END_SETTINGS_TAG)
-            i += 1  # пропускаем закрывающий тег
+            body = self._render_latex_settings_block(settings_data)
+            if not body:
+                return None
 
-        if modified:
+            Logger.info(f"Контент отличается - будет обновлён. "
+                        f"ФБ: {fb}, функция: {ln}, "
+                        f"блок: {settings_data.get('func_name')}")
+            return body
+
+        styled = self._apply_tables(
+            content,
+            tag_start=lambda line: line.startswith(START_SETTINGS_TAG),
+            tag_end=lambda line: line.strip() == END_SETTINGS_TAG.strip(),
+            build_body=build_body,
+            headers=SETTINGS_HEADERS,
+            default_spec=SETTINGS_SPEC,
+        )
+
+        if styled != content:
             with open(path, 'w', encoding='utf-8') as file:
-                file.writelines(new_content)
+                file.writelines(styled)
             Logger.info(f"Файл обновлён: {path}")
         else:
             Logger.info(f"Изменений в файле нет: {path}")
@@ -201,14 +533,6 @@ class Manual:
 
     # --------------------------------------------- суммарная таблица сигналов
 
-    @staticmethod
-    def _blocks_are_equivalent(block1, block2):
-        """Сравнивает блоки по содержанию, игнорируя форматирование."""
-        def normalize(lines):
-            return ' '.join(' '.join(lines).split())
-
-        return normalize(block1) == normalize(block2)
-
     def renew_sum_table_latex(self):
         """Обновляет суммарную таблицу сигналов (приложение А) в РЭ."""
         path_to_tex = (Path(self.device_data["path_to_latex_desc"])
@@ -219,61 +543,35 @@ class Manual:
             return
 
         content = self._read_lines(path_to_tex)
-        new_content = []
-        modified = False
-        i = 0
 
-        while i < len(content):
-            line = content[i]
+        def build_body(tag_line):
+            """Строки данных суммарной таблицы сигналов."""
+            body = self._generate_summ_table_latex()
+            if not body:
+                Logger.warning("Сгенерирована пустая таблица суммарных сигналов! "
+                               "Оставляем старую.")
+                return None
+            Logger.info("Контент отличается - будет обновлён.")
+            return body
 
-            if line != SUMM_TABLE_TAG:
-                new_content.append(line)
-                i += 1
-                continue
+        styled = self._apply_tables(
+            content,
+            tag_start=lambda line: line.strip() == SUMM_TABLE_TAG.strip(),
+            tag_end=lambda line: line.strip() == SUMM_TABLE_TAG.strip(),
+            build_body=build_body,
+            headers=SIGNALS_HEADERS,
+            default_spec=SIGNALS_SPEC,
+        )
 
-            new_content.append(line)
-            i += 1
-
-            old_block = []
-            while i < len(content) and content[i] != SUMM_TABLE_TAG:
-                old_block.append(content[i])
-                i += 1
-
-            latex_new = self._generate_summ_table_latex()
-
-            if not latex_new:
-                Logger.warning("Сгенерирована пустая таблица суммарных сигналов! Оставляем старую.")
-                new_content.extend(old_block)
-            elif not self._blocks_are_equivalent(old_block, latex_new):
-                Logger.info("Контент отличается - будет обновлён.")
-                new_content.extend(latex_new)
-                modified = True
-            else:
-                Logger.info("Контент не изменился - пропускаем обновление.")
-                new_content.extend(old_block)
-
-            new_content.append(SUMM_TABLE_TAG)  # закрывающий тег
-            if i < len(content):
-                i += 1  # пропускаем оригинальный закрывающий тег
-
-        if modified:
+        if styled != content:
             with open(path_to_tex, 'w', encoding='utf-8') as file:
-                file.writelines(new_content)
+                file.writelines(styled)
             Logger.info(f"Файл обновлён: {path_to_tex}")
         else:
             Logger.info(f"Изменений в файле нет: {path_to_tex}")
 
-    def _generate_summ_table_latex(self):
+    def _generate_summ_table_latex(self, columns=SIGNALS_COLUMNS):
         """Генерирует строки суммарной таблицы сигналов для latex."""
-        def generate_row(row):
-            cells = [
-                r'\raggedright ' + escape_name(row[0]),
-                r'\centering ' + escape_name(row[1]),
-            ]
-            cells.extend(r'\centering ' + format_mark(value) for value in row[2:8])
-            cells.append(r'\centering \arraybackslash ' + format_mark(row[8]))
-            return ' & '.join(cells) + ' \\\\ \\hline\n'
-
         table = []
         reg_data = self.setting_blanc.order_handler.get_data_for_registration()
 
@@ -287,26 +585,22 @@ class Manual:
                     continue
 
                 header = self.setting_blanc.abbr_dict.get(name, name)
-                table.append('\\rowcolor{gray!10}\n')
-                table.append(f'\\multicolumn{{9}}{{c}}{{{header}}} \\\\\n\\hline\n')
+                if table:
+                    table.append('\\midrule\n')
+                table.append(self._build_group_row(escape_latex(header), columns))
 
                 for table_data in subsection["tables"]:
                     self._append_summ_subtable(
                         table, table_data, header_needed=header,
-                        subsection_title=subsection["title"])
+                        subsection_title=subsection["title"], columns=columns)
 
         return table
 
-    def _append_summ_subtable(self, table, table_data, header_needed, subsection_title):
+    def _append_summ_subtable(self, table, table_data, header_needed,
+                              subsection_title, columns=SIGNALS_COLUMNS):
         """Добавляет в таблицу подраздел (таблицу) сигналов."""
         title = table_data["title"]
         header2 = title.replace('_', r'\_')
-
-        if (title != 'БУ'
-                and header_needed != header2
-                and subsection_title != title):
-            table.append('\\rowcolor{gray!5}\n')
-            table.append(f'\\multicolumn{{9}}{{c}}{{{header2}}} \\\\\n\\hline\n')
 
         data_rows = []
         for param_name in table_data["parameters"]:
@@ -340,17 +634,423 @@ class Manual:
                 "+" if in_digital else "-",
             ))
 
-        for row in data_rows:
-            table.append(self._generate_summ_row(row))
+        if data_rows:
+            if (title != 'БУ'
+                    and header_needed != header2
+                    and subsection_title != title):
+                table.append('\\midrule\n')
+                table.append(self._build_group_row(escape_latex(title), columns,
+                                                   level=2))
+
+            for index, row in enumerate(data_rows):
+                if index > 0:
+                    table.append('\\midrule\n')
+                table.append(self._build_data_row(self._generate_summ_row(row), index))
 
     def _generate_summ_row(self, row):
+        """Ячейки строки суммарной таблицы сигналов."""
         cells = [
-            r'\raggedright ' + escape_name(row[0]),
-            r'\centering ' + escape_name(row[1]),
+            escape_name(row[0]),
+            escape_name(row[1]),
         ]
-        cells.extend(r'\centering ' + format_mark(value) for value in row[2:8])
-        cells.append(r'\centering \arraybackslash ' + format_mark(row[8]))
-        return ' & '.join(cells) + ' \\\\ \\hline\n'
+        cells.extend(format_mark(value) for value in row[2:9])
+        return cells
+
+    # ------------------------------------------------- оформление longtable
+
+    def _apply_tables(self, content, tag_start, tag_end, build_body, headers,
+                      default_spec):
+        """Обновляет содержимое блоков тегов и оформляет longtable.
+
+        Теги остаются на своих местах: заменяются только строки данных между
+        ними. Служебные части longtable (шапка, повтор шапки, колонтитулы)
+        приводятся к стилю latex_table_format.tex.
+        """
+        result = list(content)
+        environments = self._find_longtable_environments(result)
+
+        # Сначала таблицы, в которых уже есть наши теги
+        for begin, end in reversed(environments):
+            env_lines = result[begin:end + 1]
+            blocks = self._tag_blocks(env_lines, tag_start, tag_end)
+            if not blocks:
+                continue
+
+            rebuilt = self._rebuild_environment(env_lines, blocks, build_body,
+                                                headers)
+            prefix, suffix = self._typography_for(result, begin, end, env_lines[0])
+            result[begin:end + 1] = prefix + rebuilt + suffix
+
+        # Затем теги, оказавшиеся вне таблиц — для них таблица создаётся
+        result = self._wrap_loose_tags(result, tag_start, tag_end, build_body,
+                                       headers, default_spec)
+
+        return result
+    @staticmethod
+    def _tag_blocks(lines, tag_start, tag_end):
+        """Блоки тегов в строках: список пар (start, end) индексов."""
+        blocks = []
+        index = 0
+        total = len(lines)
+        while index < total:
+            if not tag_start(lines[index]):
+                index += 1
+                continue
+
+            start = index
+            index += 1
+            while index < total and not tag_end(lines[index]):
+                index += 1
+            if index >= total:
+                Logger.warning("Не найден закрывающий тег — блок оставлен как есть")
+                blocks.append((start, total - 1))
+                break
+            blocks.append((start, index))
+            index += 1
+        return blocks
+
+    def _rebuild_environment(self, env_lines, blocks, build_body, headers):
+        """Пересобирает окружение longtable: шапка, данные, хвост.
+
+        Теги остаются на своих местах — меняются только строки между ними.
+        """
+        first_block = blocks[0][0]
+        last_block = blocks[-1][1]
+
+        columns = self._count_table_columns(env_lines[0]) or len(headers)
+        label = self._extract_label(env_lines)
+
+        # Граница шапной части: до \endlastfoot (или до первого тега)
+        head_end = first_block
+        for index, line in enumerate(env_lines):
+            if '\\endlastfoot' in line:
+                head_end = index + 1
+                break
+
+        head = env_lines[:head_end]
+        header_cells = self._header_cells(head, headers, columns)
+
+        result = self._style_head(head, header_cells, columns, label)
+
+        # Строки между концом шапной части и первым тегом сохраняем как есть
+        if head_end < first_block:
+            result.extend(env_lines[head_end:first_block])
+        # Строки между блоками тегов (например, хвост таблицы) сохраняем
+        previous_end = None
+        for start, end in blocks:
+            if previous_end is not None and start > previous_end + 1:
+                result.extend(env_lines[previous_end + 1:start])
+            previous_end = end
+
+        for start, end in blocks:
+            tag_line = env_lines[start]
+            end_line = env_lines[end]
+            body = build_body(tag_line)
+            if body is None:
+                # Данных нет — старые строки оставляем как есть
+                result.append(tag_line)
+                result.extend(env_lines[start + 1:end])
+                result.append(end_line)
+                continue
+
+            result.append(tag_line)
+            result.extend(self._fit_body(body, columns))
+            result.append(end_line)
+
+        result.extend(env_lines[last_block + 1:])
+        return result
+
+    def _header_cells(self, head, headers, columns):
+        """Ячейки шапки: авторские из файла, иначе заданные по умолчанию."""
+        limit = len(head)
+        for index, line in enumerate(head):
+            if '\\endfirsthead' in line:
+                limit = index
+                break
+
+        # Шапка — строка между линией (\hline/\toprule) и \endfirsthead.
+        # Ищем последнюю такую строку: в файлах она идёт сразу перед
+        # \hline, закрывающим шапку.
+        rule_index = None
+        for index in range(limit - 1, -1, -1):
+            line = head[index]
+            if self._is_hline(line) or self._is_booktabs_rule(line):
+                rule_index = index
+                break
+
+        if rule_index is not None:
+            for index in range(rule_index - 1, -1, -1):
+                line = head[index]
+                if self._is_comment(line) or self._is_rowcolor_only(line):
+                    continue
+                if self._is_hline(line) or self._is_booktabs_rule(line):
+                    continue
+                if line.strip().startswith('\\caption'):
+                    continue
+                raw_cells = self._split_row_cells(line)
+                cleaned = [self._clean_header_cell(cell) for cell in raw_cells]
+                if cleaned and all(cleaned):
+                    return self._fit_header(cleaned, columns)
+                break
+
+        for index in range(limit):
+            line = head[index]
+            if '&' in line and not line.strip().startswith('\\multicolumn'):
+                raw_cells = self._split_row_cells(line)
+                cleaned = [self._clean_header_cell(cell) for cell in raw_cells]
+                if cleaned and all(cleaned):
+                    return self._fit_header(cleaned, columns)
+
+        return self._fit_header(list(headers), columns)
+
+    @staticmethod
+    def _fit_header(cells, columns):
+        """Приводит шапку к числу колонок таблицы."""
+        if len(cells) == columns:
+            return cells
+        if len(cells) < columns:
+            return cells + [''] * (columns - len(cells))
+        return cells[:columns]
+
+    def _style_head(self, head, header_cells, columns, label):
+        """Оформляет шапную часть longtable в стиле образца.
+
+        Возвращает строки: начало longtable, caption, шапка, повтор шапки,
+        нижние колонтитулы. Данные в результат не входят.
+        """
+        total = len(head)
+
+        def find_marker(marker):
+            for index, line in enumerate(head):
+                if marker in line:
+                    return index
+            return None
+
+        index_firsthead = find_marker('\\endfirsthead')
+        index_endhead = find_marker('\\endhead')
+        index_endfoot = find_marker('\\endfoot')
+        index_endlastfoot = find_marker('\\endlastfoot')
+
+        limit = total
+        if index_firsthead is not None:
+            limit = min(limit, index_firsthead)
+
+        # Шапка — строка между линией (\hline/\toprule) и \endfirsthead
+        header_index = None
+        rule_index = None
+        for index in range(limit - 1, -1, -1):
+            line = head[index]
+            if self._is_hline(line) or self._is_booktabs_rule(line):
+                rule_index = index
+                break
+
+        if rule_index is not None:
+            for index in range(rule_index - 1, -1, -1):
+                line = head[index]
+                if (self._is_comment(line) or self._is_rowcolor_only(line)
+                        or self._is_hline(line) or self._is_booktabs_rule(line)
+                        or line.strip().startswith('\\caption')):
+                    continue
+                header_index = index
+                break
+
+        if header_index is None:
+            for index in range(1, limit):
+                line = head[index]
+                if '&' in line and not line.strip().startswith('\\multicolumn'):
+                    header_index = index
+                    break
+
+        head_end = header_index if header_index is not None else limit
+
+        result = []
+
+        # 1. Начало окружения: \begin{longtable}, \caption, \hline → \toprule
+        for index in range(0, head_end):
+            line = head[index]
+            if self._is_hline(line):
+                result.append('\\toprule\n')
+            elif self._is_rowcolor_only(line):
+                continue
+            else:
+                result.append(line)
+
+        # 2. Шапка
+        result.append(self._build_header_row(header_cells))
+
+        # 3. Между шапкой и \endfirsthead
+        if index_firsthead is not None:
+            for index in range(head_end + 1, index_firsthead):
+                line = head[index]
+                if self._is_hline(line):
+                    result.append('\\midrule\n')
+                elif self._is_rowcolor_only(line):
+                    continue
+                else:
+                    result.append(line)
+
+        # Ровно одна \midrule после шапки
+        if result[-1:] != ['\\midrule\n']:
+            result.append('\\midrule\n')
+        result.append('\\endfirsthead\n')
+        # 4. Повтор шапки на новых страницах
+        continuation = None
+        if index_endhead is not None:
+            for index in range(index_firsthead + 1, index_endhead):
+                line = head[index]
+                if _RE_CAPTION_STAR.search(line):
+                    continuation = line
+        result.append(continuation if continuation
+                      else self._build_continuation_caption(label))
+        result.append('\\midrule\n')
+        result.append(self._build_header_row(header_cells))
+        result.append('\\midrule\n')
+        result.append('\\endhead\n')
+
+        # 5. Нижние колонтитулы: комментарии из файла сохраняем
+        if index_endfoot is not None and index_endhead is not None:
+            for index in range(index_endhead + 1, index_endfoot):
+                if self._is_comment(head[index]):
+                    result.append(head[index])
+
+        result.append('\\midrule\n')
+        result.append(self._build_footer(columns))
+        result.append('\\endfoot\n')
+
+        if index_endlastfoot is not None and index_endfoot is not None:
+            for index in range(index_endfoot + 1, index_endlastfoot):
+                if self._is_comment(head[index]):
+                    result.append(head[index])
+
+        result.append('\\bottomrule\n')
+        result.append('\\endlastfoot\n')
+
+        return result
+
+    def _wrap_loose_tags(self, lines, tag_start, tag_end, build_body, headers,
+                         default_spec):
+        """Теги вне longtable: оборачиваем их в новую таблицу."""
+        environments = self._find_longtable_environments(lines)
+        blocks = self._tag_blocks(lines, tag_start, tag_end)
+
+        loose = []
+        for start, end in blocks:
+            if self._enclosing_environment(environments, start) is not None:
+                continue
+            loose.append((start, end))
+
+        if not loose:
+            return lines
+
+        result = list(lines)
+        for start, end in reversed(loose):
+            tag_line = result[start]
+            end_line = result[end]
+            body = build_body(tag_line)
+            if body is None:
+                continue
+
+            columns = len(headers)
+
+            table = [
+                '\\begin{longtable}{' + default_spec + '}\n',
+                '\\toprule\n',
+                self._build_header_row(headers),
+                '\\midrule\n',
+                '\\endfirsthead\n',
+                self._build_continuation_caption(None),
+                '\\midrule\n',
+                self._build_header_row(headers),
+                '\\midrule\n',
+                '\\endhead\n',
+                '\\midrule\n',
+                self._build_footer(columns),
+                '\\endfoot\n',
+                '\\bottomrule\n',
+                '\\endlastfoot\n',
+                tag_line,
+            ] + self._fit_body(body, columns) + [
+                end_line,
+                '\\end{longtable}\n',
+            ]
+
+            # Параметры вёрстки добавляем сразу — иначе при следующем
+            # запуске они продублируются
+            spec_line = table[0]
+            prefix, suffix = self._typography_for(result, start, start,
+                                                  spec_line)
+            result[start:end + 1] = prefix + table + suffix
+
+        return result
+
+    @staticmethod
+    def _sum_column_widths(spec_line):
+        """Сумма заданных ширин колонок (в см) по спецификации longtable."""
+        widths = re.findall(r'm\{([0-9.]+)\s*cm\}', spec_line)
+        total = 0.0
+        for width in widths:
+            try:
+                total += float(width)
+            except ValueError:
+                continue
+        return total or None
+
+    @classmethod
+    def _tabcolsep_for(cls, spec_line, columns):
+        """Подбор \\tabcolsep так, чтобы таблица не выходила за полосу.
+
+        Образец задаёт 8pt, но ширины колонок в файлах приложений подобраны
+        автором под меньшие отступы. Поэтому 8pt используется только если
+        таблица помещается, иначе отступы уменьшаются.
+        """
+        desired = 8.0
+        width_cm = cls._sum_column_widths(spec_line) if spec_line else None
+        if not width_cm or not columns:
+            return desired
+
+        # Полоса набора: A4 с полями 22/10 мм (как в проекте РЭ)
+        text_width_cm = 21.0 - 2.2 - 1.0
+        # Плюс вертикальные линейки между колонками
+        rules_cm = 0.02 * (columns + 1)
+        free_cm = text_width_cm - width_cm - rules_cm
+        if free_cm <= 0:
+            return 2.0
+
+        # 2 * tabcolsep на каждую колонку (1 pt = 0.0353 см)
+        max_sep = (free_cm / (2 * columns)) / 0.0353
+        return round(min(desired, max_sep), 1)
+
+    @classmethod
+    def _typography_for(cls, lines, begin, end, spec_line=None):
+        """Параметры вёрстки вокруг longtable (\\small, tabcolsep и др.)."""
+        before = lines[max(0, begin - 8):begin]
+        after = lines[end + 1:end + 9]
+
+        prefix = []
+        if not any('\\small' in line for line in before):
+            prefix.append('\\small\n')
+        if not any('\\extrarowheight' in line for line in before):
+            prefix.append('\\setlength{\\extrarowheight}{'
+                          + TABLE_EXTRAROWHEIGHT + '}\n')
+        if not any('\\arraystretch' in line for line in before):
+            prefix.append('\\renewcommand{\\arraystretch}{'
+                          + TABLE_ARRAYSTRETCH + '}\n')
+        if not any('\\tabcolsep' in line for line in before):
+            columns = (cls._count_table_columns(spec_line)
+                       if spec_line else None)
+            sep = (cls._tabcolsep_for(spec_line, columns)
+                   if spec_line else TABLE_TABCOLSEP)
+            prefix.append('\\setlength{\\tabcolsep}{' + str(sep) + 'pt}\n')
+
+        suffix = []
+        if not any('\\normalsize' in line for line in after):
+            suffix.append('\\normalsize\n')
+        if not any('\\extrarowheight' in line for line in after):
+            suffix.append('\\setlength{\\extrarowheight}{0.0cm}\n')
+        if not any('\\arraystretch' in line for line in after):
+            suffix.append('\\renewcommand{\\arraystretch}{1.0}\n')
+
+        return prefix, suffix
 
     # ------------------------------------------------------------ сокращения
 
