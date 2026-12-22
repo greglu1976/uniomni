@@ -1,0 +1,37 @@
+\small
+\setlength{\extrarowheight}{0.08cm}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\tabcolsep}{8pt}
+\begin{longtable}{>{\raggedright\arraybackslash}m{4.9cm}>{\centering\arraybackslash}m{3.7cm}>{\centering\arraybackslash}m{3.7cm}>{\centering\arraybackslash}m{3.7cm}}
+\caption{Выбор режима АПВ\hfill\vspace{-0.5\baselineskip}}\label{desc_apv:tbl1}\\
+\toprule
+\rowcolor{unimain} & \multicolumn{3}{c}{\textcolor{white}{\textbf{Входные сигналы ФСУ}}} \\
+\cmidrule(lr){2-4}
+\rowcolor{unimain} \textcolor{white}{\textbf{Режим АПВ}} & \textcolor{white}{\textbf{АПВ В1 ОНЛ+ННЭ1}} & \textcolor{white}{\textbf{АПВ В1 ОНЭ1+ННЛ}} & \textcolor{white}{\textbf{АПВ В1 без контролей}} \\
+\midrule
+\endfirsthead
+\caption*{\hspace{3pt}\emph{Продолжение таблицы \ref{desc_apv:tbl1}\hfill\vspace{-0.5\baselineskip}}}\\
+\midrule
+\rowcolor{unimain} & \multicolumn{3}{c}{\textcolor{white}{\textbf{Входные сигналы ФСУ}}} \\
+\cmidrule(lr){2-4}
+\rowcolor{unimain} \textcolor{white}{\textbf{Режим АПВ}} & \textcolor{white}{\textbf{АПВ В1 ОНЛ+ННЭ1}} & \textcolor{white}{\textbf{АПВ В1 ОНЭ1+ННЛ}} & \textcolor{white}{\textbf{АПВ В1 без контролей}} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{4}{r}{\small\itshape Продолжение на следующей странице}\\
+\endfoot
+\bottomrule
+\endlastfoot
+\rowcolor{unimain!6} КС(УС) & 0 & 0 & 0 \\
+\midrule
+\rowcolor{unimain!3} ОНЛ+ННЭ1 / КС(УС) & 1 & 0 & 0 \\
+\midrule
+\rowcolor{unimain!6} ОНЭ1+ННЛ / КС(УС) & 0 & 1 & 0 \\
+\midrule
+\rowcolor{unimain!3} ОНЛ+ННЭ1 / ОНЭ1+ННЛ / КС(УС) & 1 & 1 & 0 \\
+\midrule
+\rowcolor{unimain!6} Без контролей & 0/1 & 0/1 & 1 \\
+\end{longtable}
+\setlength{\extrarowheight}{0.0cm}
+\renewcommand{\arraystretch}{1.0}
+\normalsize
