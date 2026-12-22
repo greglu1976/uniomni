@@ -69,6 +69,16 @@ SIGNALS_SPEC = (
     r'>{\centering\arraybackslash}m{1.0cm}'
 )
 
+# Показывать столбец «Наименование сигнала на ФСУ» в таблице сигналов.
+# False — столбец убирается из шапки, данных и спецификации таблицы.
+SHOW_FSU_COLUMN = False
+
+# Таблицу сигналов выводить на вертикальном A4 (True — на альбомном).
+SIGNALS_PAGE_LANDSCAPE = False
+
+# Признак заголовка столбца «Наименование сигнала на ФСУ» в шапке файла
+SIGNAL_FSU_HEADER = 'наименование сигнал'
+
 COLOR_HEADER = 'unimain'
 COLOR_GROUP_1 = 'unimain!15'
 COLOR_GROUP_2 = 'unimain!8'
@@ -474,7 +484,7 @@ class Manual:
 
         content = self._read_lines(path)
 
-        def build_body(tag_line, columns=SETTINGS_COLUMNS):
+        def build_body(tag_line, columns=SETTINGS_COLUMNS, skip_column=None):
             """Строки данных для блока тега (None — оставить как есть)."""
             fb, ln = self._parse_start_tag(tag_line)
             mapped = mapping.get(fb, '-')
@@ -539,15 +549,25 @@ class Manual:
 
         content = self._read_lines(path_to_tex)
 
-        def build_body(tag_line, columns=SIGNALS_COLUMNS):
+        def build_body(tag_line, columns=SIGNALS_COLUMNS, skip_column=None):
             """Строки данных суммарной таблицы сигналов."""
-            body = self._generate_summ_table_latex(columns)
+            body = self._generate_summ_table_latex(columns, skip_column)
             if not body:
                 Logger.warning("Сгенерирована пустая таблица суммарных сигналов! "
                                "Оставляем старую.")
                 return None
             Logger.info("Контент отличается - будет обновлён.")
             return body
+
+        # Столбец «Наименование сигнала на ФСУ» можно отключить флагом
+        skip_column = None if SHOW_FSU_COLUMN else 1
+
+        if not SIGNALS_PAGE_LANDSCAPE and any(
+                '\\begin{landscape}' in line for line in content):
+            Logger.warning(
+                "Таблица сигналов рассчитана на вертикальный A4, но в файле "
+                "остался \\begin{landscape} — таблица окажется на "
+                "альбомной странице. Уберите окружение landscape из файла.")
 
         styled = self._apply_tables(
             content,
@@ -556,6 +576,9 @@ class Manual:
             build_body=build_body,
             headers=SIGNALS_HEADERS,
             default_spec=SIGNALS_SPEC,
+            skip_column=skip_column,
+            skip_header=SIGNAL_FSU_HEADER,
+            page_landscape=SIGNALS_PAGE_LANDSCAPE,
         )
 
         if styled != content:
@@ -565,7 +588,8 @@ class Manual:
         else:
             Logger.info(f"Изменений в файле нет: {path_to_tex}")
 
-    def _generate_summ_table_latex(self, columns=SIGNALS_COLUMNS):
+    def _generate_summ_table_latex(self, columns=SIGNALS_COLUMNS,
+                                   skip_column=None):
         """Генерирует строки суммарной таблицы сигналов для latex."""
         table = []
         reg_data = self.setting_blanc.order_handler.get_data_for_registration()
@@ -587,12 +611,14 @@ class Manual:
                 for table_data in subsection["tables"]:
                     self._append_summ_subtable(
                         table, table_data, header_needed=header,
-                        subsection_title=subsection["title"], columns=columns)
+                        subsection_title=subsection["title"], columns=columns,
+                        skip_column=skip_column)
 
         return table
 
     def _append_summ_subtable(self, table, table_data, header_needed,
-                              subsection_title, columns=SIGNALS_COLUMNS):
+                              subsection_title, columns=SIGNALS_COLUMNS,
+                              skip_column=None):
         """Добавляет в таблицу подраздел (таблицу) сигналов."""
         title = table_data["title"]
         header2 = title.replace('_', r'\_')
@@ -638,16 +664,17 @@ class Manual:
                                                    level=2))
 
             for index, row in enumerate(data_rows):
-                table.append(self._build_data_row(self._generate_summ_row(row), index))
+                table.append(self._build_data_row(
+                    self._generate_summ_row(row, skip_column), index))
 
-    def _generate_summ_row(self, row):
+    def _generate_summ_row(self, row, skip_column=None):
         """Ячейки строки суммарной таблицы сигналов."""
         cells = [
             escape_name(row[0]),
             escape_name(row[1]),
         ]
         cells.extend(format_mark(value) for value in row[2:9])
-        return cells
+        return self._skip_cell(cells, skip_column)
 
     # ------------------------------------------------- оформление longtable
 
@@ -664,13 +691,14 @@ class Manual:
 
     # Минимальный отступ между колонками, если таблица не помещается
     TABLE_TABCOLSEP_MIN = 4.0
-    # Минимальная ширина колонки: ниже слово заголовка не помещается
-    TABLE_COLUMN_MIN = 1.8
+    # Минимальная ширина колонки: ниже содержимое ячейки не помещается
+    TABLE_COLUMN_MIN = 1.5
     # Допустимое превышение ширины полосы (см)
     WIDTH_TOLERANCE = 0.05
 
     def _apply_tables(self, content, tag_start, tag_end, build_body, headers,
-                      default_spec, use_default_spec=False):
+                      default_spec, use_default_spec=False, skip_column=None,
+                      page_landscape=None, skip_header=None):
         """Обновляет содержимое блоков тегов и оформляет таблицы.
 
         Теги остаются на своих местах: заменяются только строки данных между
@@ -683,7 +711,7 @@ class Manual:
           * явным окружением \\begin{longtable} ... \\end{longtable}.
         """
         result = list(content)
-        available = self._available_text_width(result)
+        available = self._available_text_width(result, page_landscape)
 
         for begin, end in reversed(self._table_regions(result)):
             region = result[begin:end + 1]
@@ -694,7 +722,8 @@ class Manual:
             rebuilt, tabcolsep = self._rebuild_region(result, begin, end, blocks,
                                                       build_body, headers,
                                                       default_spec, available,
-                                                      use_default_spec)
+                                                      use_default_spec, skip_column,
+                                                      skip_header)
             if rebuilt is None:
                 continue
 
@@ -715,7 +744,7 @@ class Manual:
 
         # Теги, оказавшиеся вне таблиц: меняем только содержимое
         result = self._fill_loose_tags(result, tag_start, tag_end, build_body,
-                                      len(headers))
+                                      len(headers), skip_column)
 
         return result
 
@@ -773,7 +802,56 @@ class Manual:
             index += 1
         return blocks
 
-    def _header_cells(self, region, headers, columns):
+    def _raw_header_cells(self, region):
+        """Ячейки шапки из файла — как есть, без обрезки."""
+        limit = len(region)
+        for index, line in enumerate(region):
+            if '\\endfirsthead' in line:
+                limit = index
+                break
+
+        rule_index = None
+        for index in range(limit - 1, -1, -1):
+            if (self._is_hline(region[index])
+                    or self._is_booktabs_rule(region[index])):
+                rule_index = index
+                break
+
+        if rule_index is not None:
+            for index in range(rule_index - 1, -1, -1):
+                line = region[index]
+                if (self._is_comment(line) or self._is_rowcolor_only(line)
+                        or self._is_hline(line)
+                        or self._is_booktabs_rule(line)
+                        or line.strip().startswith('\\caption')
+                        or line.strip().startswith('\\begin')):
+                    continue
+                cleaned = self._clean_row(line)
+                if cleaned:
+                    return cleaned
+                break
+
+        for index in range(limit):
+            line = region[index]
+            if '&' in line and not line.strip().startswith('\\multicolumn'):
+                cleaned = self._clean_row(line)
+                if cleaned:
+                    return cleaned
+
+        return []
+
+    def _skip_is_present(self, region, skip_column, skip_header):
+        """Есть ли в файле скрываемый столбец (по его заголовку)."""
+        if skip_column is None:
+            return False
+        raw = self._raw_header_cells(region)
+        if not raw or not (0 <= skip_column < len(raw)):
+            return False
+        if not skip_header:
+            return True
+        return skip_header.lower() in raw[skip_column].lower()
+
+    def _header_cells(self, region, headers, columns, skip_column=None):
         """Ячейки шапки: авторские из файла, иначе заданные по умолчанию.
 
         Шапка — строка между линией (\\hline/\\toprule) и \\endfirsthead.
@@ -800,7 +878,8 @@ class Manual:
                     continue
                 cleaned = self._clean_row(line)
                 if cleaned:
-                    return self._fit_header(cleaned, columns)
+                    return self._fit_header(self._skip_cell(cleaned, skip_column),
+                                            columns)
                 break
 
         for index in range(limit):
@@ -808,9 +887,11 @@ class Manual:
             if '&' in line and not line.strip().startswith('\\multicolumn'):
                 cleaned = self._clean_row(line)
                 if cleaned:
-                    return self._fit_header(cleaned, columns)
+                    return self._fit_header(self._skip_cell(cleaned, skip_column),
+                                            columns)
 
-        return self._fit_header(list(headers), columns)
+        return self._fit_header(self._skip_cell(list(headers), skip_column),
+                                columns)
 
     @classmethod
     def _clean_row(cls, line):
@@ -820,6 +901,13 @@ class Manual:
         if cleaned and all(cleaned):
             return cleaned
         return []
+
+    @staticmethod
+    def _skip_cell(cells, skip_column):
+        """Убирает ячейку с номером skip_column (если он задан)."""
+        if skip_column is None or not (0 <= skip_column < len(cells)):
+            return list(cells)
+        return list(cells[:skip_column]) + list(cells[skip_column + 1:])
 
     @staticmethod
     def _fit_header(cells, columns):
@@ -996,15 +1084,16 @@ class Manual:
                 for line in spec_lines]
 
     @classmethod
-    def _available_text_width(cls, lines):
+    def _available_text_width(cls, lines, landscape=None):
         """Ширина полосы набора (в см) по геометрии файла.
 
         Учитываются \\areaset (ширина листа) и \\newgeometry (поля).
         Если геометрия не задана в файле — берётся A4 с полями 22/10 мм.
         """
         # Лист: A4, в альбомной ориентации — 297 мм по ширине
-        landscape = any(re.search(r'\\begin\s*\{landscape\}', line)
-                        for line in lines)
+        if landscape is None:
+            landscape = any(re.search(r'\\begin\s*\{landscape\}', line)
+                            for line in lines)
         page_cm = 29.7 if landscape else 21.0
         left_cm = 2.2
         right_cm = 1.0
@@ -1095,6 +1184,43 @@ class Manual:
         new_widths = cls._shrink_widths(widths, target)
         return cls._rewrite_column_widths(spec_lines, new_widths), sep
 
+    _RE_SPEC_COLUMN = re.compile(
+        r'(?:>\{[^{}]*\})?(?:[pmb]\{[^{}]*\}|[lcr]|X)')
+
+    @classmethod
+    def _spec_columns(cls, text):
+        """Границы колонок в тексте спецификации longtable."""
+        return [(match.start(), match.end())
+                for match in cls._RE_SPEC_COLUMN.finditer(text)]
+
+    @classmethod
+    def _remove_column_from_spec(cls, spec_lines, index):
+        """Убирает колонку с номером index (с нуля) из спецификации.
+
+        Возвращает новые строки спецификации.
+        """
+        text = ''.join(spec_lines)
+        inner = cls._spec_text(spec_lines)
+        offset = text.find(inner)
+        if not inner or offset < 0:
+            return spec_lines
+
+        columns = cls._spec_columns(inner)
+        if not (0 <= index < len(columns)):
+            return spec_lines
+
+        start, end = columns[index]
+        start += offset
+        end += offset
+        # разделитель между колонками убираем вместе с колонкой
+        while end < len(text) and text[end] == '|':
+            end += 1
+        while start > 0 and text[start - 1] == '|':
+            start -= 1
+
+        new_text = text[:start] + text[end:]
+        return [line for line in new_text.splitlines(True) if line.strip()]
+
     @staticmethod
     def _strip_vertical_rules(spec_lines):
         """Убирает вертикальные линии из спецификации longtable."""
@@ -1134,35 +1260,26 @@ class Manual:
         if sum(result) <= free:
             return cls._fit_sum(result, free)
 
-        for _ in range(60):
+        # Сжимаем пропорционально: широкие колонки (с длинным текстом)
+        # остаются широкими, узкие доходят до минимума
+        factor = free / sum(result)
+        result = [max(cls.TABLE_COLUMN_MIN, value * factor)
+                  for value in result]
+
+        # Если минимум не позволяет уложиться — добираем с широких колонок
+        while sum(result) > free + 0.01:
+            index = max(range(len(result)), key=lambda i: result[i])
             excess = sum(result) - free
-            if excess <= 0.01:
-                break
-            candidates = [index for index, value in enumerate(result)
-                          if value > cls.TABLE_COLUMN_MIN]
-            if not candidates:
-                break
-            room = sum(result[index] - cls.TABLE_COLUMN_MIN
-                       for index in candidates)
+            room = result[index] - cls.TABLE_COLUMN_MIN
             if room <= 0:
                 break
-            factor = min(1.0, excess / room)
-            for index in candidates:
-                result[index] = max(cls.TABLE_COLUMN_MIN,
-                                    result[index]
-                                    - (result[index] - cls.TABLE_COLUMN_MIN) * factor)
-            if factor >= 1.0:
-                break
-
-        # Если даже минимальные ширины не помещаются — жмём пропорционально
-        if sum(result) > free:
-            factor = free / sum(result)
-            result = [value * factor for value in result]
+            result[index] -= min(excess, room)
 
         return cls._fit_sum(result, free)
 
     def _rebuild_region(self, lines, begin, end, blocks, build_body, headers,
-                        default_spec, available_cm, use_default_spec=False):
+                        default_spec, available_cm, use_default_spec=False,
+                        skip_column=None, skip_header=None):
         """Пересобирает таблицу приложения в стиле latex_table_format.tex.
 
         Возвращает новые строки таблицы либо None, если пересборка не
@@ -1198,7 +1315,16 @@ class Manual:
         if use_default_spec and columns == len(headers):
             # Ширины колонок задаём сами — они одинаковы для всех таблиц
             spec_lines = ['\\begin{longtable}{' + default_spec + '}\n']
-        header_cells = self._header_cells(region, headers, columns)
+            columns = len(headers)
+
+        skip_effective = self._skip_is_present(region, skip_column, skip_header)
+        if skip_effective and 0 <= skip_column < columns:
+            # Столбец не выводится — убираем его из спецификации
+            spec_lines = self._remove_column_from_spec(spec_lines, skip_column)
+            columns -= 1
+        header_cells = self._header_cells(
+            region, headers, columns,
+            skip_column if skip_effective else None)
 
         # Ширина колонок и отступы — чтобы таблица не выходила за полосу
         tabcolsep = self._current_tabcolsep(lines, begin, end)
@@ -1209,7 +1335,7 @@ class Manual:
 
         rebuilt = self._build_region(region, blocks, build_body, headers,
                                      spec_lines, caption_line, label,
-                                     header_cells, columns)
+                                     header_cells, columns, skip_column)
         return rebuilt, tabcolsep
 
     def _current_tabcolsep(self, lines, begin, end):
@@ -1223,7 +1349,8 @@ class Manual:
         return TABLE_TABCOLSEP
 
     def _build_region(self, region, blocks, build_body, headers, spec_lines,
-                      caption_line, label, header_cells, columns):
+                      caption_line, label, header_cells, columns,
+                      skip_column=None):
         """Собирает таблицу: шапка, повтор шапки, колонтитулы и данные."""
         result = list(spec_lines)
 
@@ -1258,7 +1385,7 @@ class Manual:
         for start, end in blocks:
             tag_line = region[start]
             end_line = region[end]
-            body = build_body(tag_line, columns)
+            body = build_body(tag_line, columns, skip_column)
             if body is None:
                 # Данных нет — старые строки оставляем как есть
                 result.append(tag_line)
@@ -1274,7 +1401,7 @@ class Manual:
         return result
 
     def _fill_loose_tags(self, lines, tag_start, tag_end, build_body,
-                         default_columns=None):
+                         default_columns=None, skip_column=None):
         """Теги вне таблиц: меняем только содержимое между ними."""
         regions = self._table_regions(lines)
         blocks = self._tag_blocks(lines, tag_start, tag_end)
@@ -1290,7 +1417,7 @@ class Manual:
 
         result = list(lines)
         for start, end in reversed(loose):
-            body = build_body(result[start], default_columns)
+            body = build_body(result[start], default_columns, skip_column)
             if body is None:
                 continue
             result[start + 1:end] = self._fit_body(body, default_columns)
