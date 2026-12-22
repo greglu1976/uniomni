@@ -38,11 +38,11 @@ SETTINGS_HEADERS = (
 )
 SETTINGS_COLUMNS = len(SETTINGS_HEADERS)
 SETTINGS_SPEC = (
-    r'|>{\raggedright\arraybackslash}m{5.3cm}'
-    r'|>{\centering\arraybackslash}m{3.3cm}'
-    r'|>{\centering\arraybackslash}m{4.2cm}'
-    r'|>{\centering\arraybackslash}m{1.8cm}'
-    r'|>{\centering\arraybackslash}m{1cm}|'
+    r'|>{\raggedright\arraybackslash}m{4.4cm}'
+    r'|>{\centering\arraybackslash}m{3.2cm}'
+    r'|>{\centering\arraybackslash}m{2.2cm}'
+    r'|>{\centering\arraybackslash}m{1.7cm}'
+    r'|>{\centering\arraybackslash}m{4.1cm}|'
 )
 
 SIGNALS_HEADERS = (
@@ -76,8 +76,8 @@ COLOR_ROW_ODD = 'unimain!6'
 COLOR_ROW_EVEN = 'unimain!3'
 
 # Параметры вёрстки таблицы (см. latex_table_format.tex)
-TABLE_EXTRAROWHEIGHT = '0.08cm'
-TABLE_ARRAYSTRETCH = '1.25'
+TABLE_EXTRAROWHEIGHT = '0.03cm'
+TABLE_ARRAYSTRETCH = '1.15'
 TABLE_TABCOLSEP = 8.0
 
 _RE_CAPTION = re.compile(r'\\caption\s*\{')
@@ -426,8 +426,6 @@ class Manual:
 
         if settings_data.get("type") == "simple":
             for index, row in enumerate(settings_data.get("rows", [])):
-                if index > 0:
-                    table.append('\\midrule\n')
                 table.append(self._build_data_row(render_row(row), index))
             return table
 
@@ -449,8 +447,6 @@ class Manual:
                 table.append(self._build_group_row(escape_latex(subtitle), columns))
                 row_index = 0
             for row in rows:
-                if row_index > 0:
-                    table.append('\\midrule\n')
                 table.append(self._build_data_row(render_row(row), row_index))
                 row_index += 1
 
@@ -511,6 +507,7 @@ class Manual:
             build_body=build_body,
             headers=SETTINGS_HEADERS,
             default_spec=SETTINGS_SPEC,
+            use_default_spec=True,
         )
 
         if styled != content:
@@ -643,8 +640,6 @@ class Manual:
                                                    level=2))
 
             for index, row in enumerate(data_rows):
-                if index > 0:
-                    table.append('\\midrule\n')
                 table.append(self._build_data_row(self._generate_summ_row(row), index))
 
     def _generate_summ_row(self, row):
@@ -665,7 +660,7 @@ class Manual:
     _RE_TABCOLSEP = re.compile(
         r'(\\setlength\s*\{\\tabcolsep\}\s*\{)\s*([0-9.]+)\s*(pt)\s*(\})')
     _RE_EXTRAROWHEIGHT = re.compile(
-        r'(\\setlength\s*\{\\extrarowheight\}\s*\{)\s*([0-9.]+)\s*(cm)\s*(\})')
+        r'(\\setlength\s*\{\\extrarowheight\}\s*\{)\s*([0-9.]+)\s*cm\s*(\})')
     _RE_ARRAYSTRETCH = re.compile(
         r'(\\renewcommand\s*\{\\arraystretch\}\s*\{)\s*([0-9.]+)\s*(\})')
 
@@ -677,7 +672,7 @@ class Manual:
     WIDTH_TOLERANCE = 0.05
 
     def _apply_tables(self, content, tag_start, tag_end, build_body, headers,
-                      default_spec):
+                      default_spec, use_default_spec=False):
         """Обновляет содержимое блоков тегов и оформляет таблицы.
 
         Теги остаются на своих местах: заменяются только строки данных между
@@ -700,18 +695,25 @@ class Manual:
 
             rebuilt, tabcolsep = self._rebuild_region(result, begin, end, blocks,
                                                       build_body, headers,
-                                                      default_spec, available)
+                                                      default_spec, available,
+                                                      use_default_spec)
             if rebuilt is None:
                 continue
 
             prefix, suffix = self._typography_for(result, begin, end, tabcolsep)
+
+            # Старые параметры вёрстки перед таблицей убираем — новые
+            # добавляются в prefix
+            start = begin
+            while start > 0 and self._is_typography_line(result[start - 1]):
+                start -= 1
 
             # Старые сбросы параметров после таблицы убираем — новые
             # добавляются в suffix
             tail = end + 1
             while tail < len(result) and self._is_reset_line(result[tail]):
                 tail += 1
-            result[begin:tail] = prefix + rebuilt + suffix
+            result[start:tail] = prefix + rebuilt + suffix
 
         # Теги, оказавшиеся вне таблиц: меняем только содержимое
         result = self._fill_loose_tags(result, tag_start, tag_end, build_body,
@@ -997,16 +999,24 @@ class Manual:
         Учитываются \\areaset (ширина листа) и \\newgeometry (поля).
         Если геометрия не задана в файле — берётся A4 с полями 22/10 мм.
         """
-        page_cm = 21.0
+        # Лист: A4, в альбомной ориентации — 297 мм по ширине
+        landscape = any(re.search(r'\\begin\s*\{landscape\}', line)
+                        for line in lines)
+        page_cm = 29.7 if landscape else 21.0
         left_cm = 2.2
         right_cm = 1.0
+        areaset_width = None
 
         for line in lines:
-            match = re.search(r'\\areaset\s*\{([0-9.]+)\s*mm\}', line)
+            # \areaset{<высота>}{<ширина>} — размер области набора
+            match = re.search(
+                r'\\areaset\s*\{([0-9.]+)\s*mm\}\s*\{([0-9.]+)\s*mm\}', line)
             if match:
-                page_cm = float(match.group(1)) / 10.0
-            match = re.search(r'\\newgeometry\s*\{', line)
-            if match:
+                areaset_width = float(match.group(2)) / 10.0
+            for command in (r'\\newgeometry', r'\\geometry'):
+                match = re.search(command + r'\s*\{', line)
+                if not match:
+                    continue
                 body = line[match.end():]
                 body = body[:body.find('}')] if '}' in body else body
                 left = re.search(r'left\s*=\s*([0-9.]+)\s*mm', body)
@@ -1015,8 +1025,12 @@ class Manual:
                     left_cm = float(left.group(1)) / 10.0
                 if right:
                     right_cm = float(right.group(1)) / 10.0
+                areaset_width = None
 
-        width = page_cm - left_cm - right_cm
+        if areaset_width is not None:
+            width = areaset_width
+        else:
+            width = page_cm - left_cm - right_cm
         return round(width, 3) if width > 0 else 17.8
 
     @classmethod
@@ -1042,33 +1056,49 @@ class Manual:
         if not widths or not available_cm:
             return spec_lines, tabcolsep
 
-        # Подбираем наибольший отступ, при котором таблица помещается
-        candidates = [tabcolsep]
-        step = tabcolsep
-        while step > cls.TABLE_TABCOLSEP_MIN:
-            step -= 0.5
-            if step >= cls.TABLE_TABCOLSEP_MIN:
-                candidates.append(round(step, 1))
-
-        for candidate in candidates:
-            total = cls._table_width(spec_lines, columns, candidate)
-            if total and total <= available_cm + cls.WIDTH_TOLERANCE:
-                return spec_lines, round(candidate, 1)
-
-        # Отступ уже минимальный — уменьшаем ширины колонок
-        sep = cls.TABLE_TABCOLSEP_MIN
-        sep_cm = sep * 0.0353
         rules_cm = 0.0141 * (columns + 1)
-        # небольшой запас на округление ширин до сотых
-        free = available_cm - 2 * sep_cm * columns - rules_cm - 0.05
         current = sum(widths)
-        if free <= 0 or current <= 0:
-            return spec_lines, sep
+        best = None
 
-        new_widths = cls._shrink_widths(widths, free)
-        Logger.info(f"Ширина таблицы уменьшена: {current:.2f} -> "
-                    f"{sum(new_widths):.2f} см (полоса {available_cm} см)")
+        # Отступ между колонками уменьшаем, пока таблица не поместится
+        step = float(tabcolsep)
+        while step >= cls.TABLE_TABCOLSEP_MIN - 1e-9:
+            target = (available_cm - 2 * step * 0.0353 * columns - rules_cm
+                      - cls.WIDTH_TOLERANCE)
+            if target >= current:
+                # Свободное место есть — растягиваем таблицу на всю полосу
+                new_widths = cls._stretch_widths(widths, target)
+                Logger.info(f"Ширина таблицы: {current:.2f} -> "
+                            f"{sum(new_widths):.2f} см при полосе "
+                            f"{available_cm} см")
+                return (cls._rewrite_column_widths(spec_lines, new_widths),
+                        round(step, 1))
+            if target >= columns * cls.TABLE_COLUMN_MIN:
+                # Колонки ещё можно ужать — запоминаем вариант
+                best = (round(step, 1), cls._shrink_widths(widths, target))
+            step -= 0.5
+
+        if best is not None:
+            new_widths = best[1]
+            Logger.info(f"Ширина таблицы уменьшена: {current:.2f} -> "
+                        f"{sum(new_widths):.2f} см (полоса {available_cm} см)")
+            return cls._rewrite_column_widths(spec_lines, new_widths), best[0]
+
+        # Даже минимального отступа не хватает — сжимаем колонки
+        sep = cls.TABLE_TABCOLSEP_MIN
+        target = (available_cm - 2 * sep * 0.0353 * columns - rules_cm
+                  - cls.WIDTH_TOLERANCE)
+        new_widths = cls._shrink_widths(widths, target)
         return cls._rewrite_column_widths(spec_lines, new_widths), sep
+
+    @staticmethod
+    def _stretch_widths(widths, target):
+        """Растягивает колонки до суммы target (см)."""
+        current = sum(widths)
+        if current <= 0 or target <= current:
+            return [round(value, 2) for value in widths]
+        factor = target / current
+        return [round(value * factor, 2) for value in widths]
 
     @classmethod
     def _shrink_widths(cls, widths, free):
@@ -1110,7 +1140,7 @@ class Manual:
         return [round(value, 2) for value in result]
 
     def _rebuild_region(self, lines, begin, end, blocks, build_body, headers,
-                        default_spec, available_cm):
+                        default_spec, available_cm, use_default_spec=False):
         """Пересобирает таблицу приложения в стиле latex_table_format.tex.
 
         Возвращает новые строки таблицы либо None, если пересборка не
@@ -1142,6 +1172,10 @@ class Manual:
 
         spec = self._spec_text(spec_lines)
         columns = self._count_table_columns(spec) or len(headers)
+
+        if use_default_spec and columns == len(headers):
+            # Ширины колонок задаём сами — они одинаковы для всех таблиц
+            spec_lines = ['\\begin{longtable}{' + default_spec + '}\n']
         header_cells = self._header_cells(region, headers, columns)
 
         # Ширина колонок и отступы — чтобы таблица не выходила за полосу
@@ -1240,44 +1274,29 @@ class Manual:
 
         return result
 
+    @staticmethod
+    def _is_typography_line(line):
+        """Строка с параметрами вёрстки таблицы."""
+        stripped = line.strip()
+        if stripped == '\\small':
+            return True
+        return bool(re.match(r'\\(setlength\s*\{\\extrarowheight\}'
+                             r'|renewcommand\s*\{\\arraystretch\}'
+                             r'|setlength\s*\{\\tabcolsep\})\s*\{', stripped))
+
     @classmethod
     def _typography_for(cls, lines, begin, end, tabcolsep=None):
         """Параметры вёрстки вокруг таблицы (\\small, tabcolsep и др.).
 
-        Уже заданные параметры не дублируются, а \\tabcolsep
-        приводится к значению, при котором таблица помещается в полосу.
+        Параметры задаются рядом с таблицей: старые значения, стоящие
+        непосредственно перед ней, убираются, чтобы не дублировались.
         """
-        before = lines[max(0, begin - 10):begin]
-        after = lines[end + 1:end + 11]
+        value = float(tabcolsep) if tabcolsep is not None else TABLE_TABCOLSEP
 
-        prefix = []
-        if not any('\\small' in line for line in before):
-            prefix.append('\\small\n')
-        if not any(cls._is_set_line(line, '\\extrarowheight') for line in before):
-            prefix.append('\\setlength{\\extrarowheight}{'
-                          + TABLE_EXTRAROWHEIGHT + '}\n')
-        if not any(cls._is_set_line(line, '\\arraystretch') for line in before):
-            prefix.append('\\renewcommand{\\arraystretch}{'
-                          + TABLE_ARRAYSTRETCH + '}\n')
-
-        # \tabcolsep: обновляем уже заданный, иначе добавляем новый
-        wanted = float(tabcolsep) if tabcolsep is not None else None
-
-        tabcolsep_line = None
-        for index in range(begin - 1, max(begin - 6, -1), -1):
-            match = cls._RE_TABCOLSEP.search(lines[index])
-            if match:
-                tabcolsep_line = index
-                if wanted is not None:
-                    lines[index] = cls._RE_TABCOLSEP.sub(
-                        lambda m: m.group(1) + format(wanted, '.1f') + 'pt'
-                        + m.group(4), lines[index])
-                break
-
-        if tabcolsep_line is None:
-            value = wanted if wanted is not None else TABLE_TABCOLSEP
-            prefix.append('\\setlength{\\tabcolsep}{'
-                          + format(value, '.1f') + 'pt}\n')
+        prefix = ['\\small\n',
+                  '\\setlength{\\extrarowheight}{' + TABLE_EXTRAROWHEIGHT + '}\n',
+                  '\\renewcommand{\\arraystretch}{' + TABLE_ARRAYSTRETCH + '}\n',
+                  '\\setlength{\\tabcolsep}{' + format(value, '.1f') + 'pt}\n']
 
         suffix = ['\\normalsize\n',
                   '\\setlength{\\extrarowheight}{0.0cm}\n',
