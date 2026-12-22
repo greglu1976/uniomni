@@ -390,13 +390,6 @@ class Manual:
         return (r'\caption*{\hspace{3pt}\emph{Продолжение таблицы \ref{'
                 + label + r'}\hfill\vspace{-0.5\baselineskip}}}\\' + '\n')
 
-    @staticmethod
-    def _build_footer(columns):
-        """Нижний колонтитул страницы таблицы."""
-        return (r'\multicolumn{' + str(columns or 1)
-                + r'}{r}{\small\itshape Продолжение на следующей странице}\\'
-                + '\n')
-
     # ------------------------------------------------------- таблицы уставок
 
     def _render_latex_settings_block(self, settings_data, columns=SETTINGS_COLUMNS):
@@ -1226,9 +1219,8 @@ class Manual:
         result.append(self._build_header_row(header_cells))
         result.append('\\midrule\n')
         result.append('\\endhead\n')
-        result.append('\\midrule\n')
-        result.append(self._build_footer(columns))
-        result.append('\\endfoot\n')
+        # Нижнего колонтитула «Продолжение на следующей странице» нет:
+        # он повторялся на каждой странице и занимал строку
         result.append('\\bottomrule\n')
         result.append('\\endlastfoot\n')
 
