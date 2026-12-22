@@ -46,13 +46,13 @@ SETTINGS_SPEC = (
 )
 
 SIGNALS_HEADERS = (
-    'Полное наименование сигналов',
-    'Наименование сигналов на ФСУ',
-    'Дискретные входы',
-    'Выходные реле',
-    'Светодиоды',
+    'Сигнал',
+    'Наименование сигнала на ФСУ',
+    'Дискр. вх.',
+    'Вых. реле',
+    'СД',
     'ФК',
-    'РС',
+    'Журнал',
     'РАС',
     'Пуск РАС',
 )
@@ -579,6 +579,7 @@ class Manual:
             skip_column=skip_column,
             skip_header=SIGNAL_FSU_HEADER,
             page_landscape=SIGNALS_PAGE_LANDSCAPE,
+            use_default_headers=True,
         )
 
         if styled != content:
@@ -698,7 +699,8 @@ class Manual:
 
     def _apply_tables(self, content, tag_start, tag_end, build_body, headers,
                       default_spec, use_default_spec=False, skip_column=None,
-                      page_landscape=None, skip_header=None):
+                      page_landscape=None, skip_header=None,
+                      use_default_headers=False):
         """Обновляет содержимое блоков тегов и оформляет таблицы.
 
         Теги остаются на своих местах: заменяются только строки данных между
@@ -723,7 +725,8 @@ class Manual:
                                                       build_body, headers,
                                                       default_spec, available,
                                                       use_default_spec, skip_column,
-                                                      skip_header)
+                                                      skip_header,
+                                                      use_default_headers)
             if rebuilt is None:
                 continue
 
@@ -851,11 +854,18 @@ class Manual:
             return True
         return skip_header.lower() in raw[skip_column].lower()
 
-    def _header_cells(self, region, headers, columns, skip_column=None):
+    def _header_cells(self, region, headers, columns, skip_column=None,
+                      use_default=False):
         """Ячейки шапки: авторские из файла, иначе заданные по умолчанию.
 
         Шапка — строка между линией (\\hline/\\toprule) и \\endfirsthead.
+        При ``use_default`` берутся только заданные заголовки.
         """
+        if use_default:
+            # Заголовки задаём свои — авторские из файла не используются
+            return self._fit_header(self._skip_cell(list(headers), skip_column),
+                                    columns)
+
         limit = len(region)
         for index, line in enumerate(region):
             if '\\endfirsthead' in line:
@@ -1279,7 +1289,8 @@ class Manual:
 
     def _rebuild_region(self, lines, begin, end, blocks, build_body, headers,
                         default_spec, available_cm, use_default_spec=False,
-                        skip_column=None, skip_header=None):
+                        skip_column=None, skip_header=None,
+                        use_default_headers=False):
         """Пересобирает таблицу приложения в стиле latex_table_format.tex.
 
         Возвращает новые строки таблицы либо None, если пересборка не
@@ -1322,9 +1333,15 @@ class Manual:
             # Столбец не выводится — убираем его из спецификации
             spec_lines = self._remove_column_from_spec(spec_lines, skip_column)
             columns -= 1
-        header_cells = self._header_cells(
-            region, headers, columns,
-            skip_column if skip_effective else None)
+        # Свои заголовки содержат и скрываемый столбец — убираем его всегда,
+        # авторскую шапку — только если столбец ещё есть в файле
+        if use_default_headers:
+            header_skip = skip_column
+        else:
+            header_skip = skip_column if skip_effective else None
+
+        header_cells = self._header_cells(region, headers, columns, header_skip,
+                                          use_default_headers)
 
         # Ширина колонок и отступы — чтобы таблица не выходила за полосу
         tabcolsep = self._current_tabcolsep(lines, begin, end)
