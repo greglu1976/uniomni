@@ -38,11 +38,11 @@ SETTINGS_HEADERS = (
 )
 SETTINGS_COLUMNS = len(SETTINGS_HEADERS)
 SETTINGS_SPEC = (
-    r'|>{\raggedright\arraybackslash}m{4.4cm}'
-    r'|>{\centering\arraybackslash}m{3.2cm}'
-    r'|>{\centering\arraybackslash}m{2.2cm}'
-    r'|>{\centering\arraybackslash}m{1.7cm}'
-    r'|>{\centering\arraybackslash}m{4.1cm}|'
+    r'>{\raggedright\arraybackslash}m{4.4cm}'
+    r'>{\centering\arraybackslash}m{3.2cm}'
+    r'>{\centering\arraybackslash}m{2.2cm}'
+    r'>{\centering\arraybackslash}m{1.7cm}'
+    r'>{\centering\arraybackslash}m{4.1cm}'
 )
 
 SIGNALS_HEADERS = (
@@ -58,15 +58,15 @@ SIGNALS_HEADERS = (
 )
 SIGNALS_COLUMNS = len(SIGNALS_HEADERS)
 SIGNALS_SPEC = (
-    r'|>{\raggedright\arraybackslash}m{4.6cm}'
-    r'|>{\raggedright\arraybackslash}m{3.4cm}'
-    r'|>{\centering\arraybackslash}m{1.5cm}'
-    r'|>{\centering\arraybackslash}m{1.4cm}'
-    r'|>{\centering\arraybackslash}m{1.5cm}'
-    r'|>{\centering\arraybackslash}m{0.8cm}'
-    r'|>{\centering\arraybackslash}m{0.8cm}'
-    r'|>{\centering\arraybackslash}m{0.8cm}'
-    r'|>{\centering\arraybackslash}m{1.0cm}|'
+    r'>{\raggedright\arraybackslash}m{4.6cm}'
+    r'>{\raggedright\arraybackslash}m{3.4cm}'
+    r'>{\centering\arraybackslash}m{1.5cm}'
+    r'>{\centering\arraybackslash}m{1.4cm}'
+    r'>{\centering\arraybackslash}m{1.5cm}'
+    r'>{\centering\arraybackslash}m{0.8cm}'
+    r'>{\centering\arraybackslash}m{0.8cm}'
+    r'>{\centering\arraybackslash}m{0.8cm}'
+    r'>{\centering\arraybackslash}m{1.0cm}'
 )
 
 COLOR_HEADER = 'unimain'
@@ -319,7 +319,12 @@ class Manual:
         parts.append(''.join(current))
 
         columns = sum(1 for part in parts if part.strip())
-        return columns or None
+        if columns > 1:
+            return columns
+
+        # Вертикальных линеек нет — считаем колонки по их ширинам
+        widths = re.findall(r'm\{\s*[0-9.]+\s*cm\s*\}', text)
+        return len(widths) or None
 
     @staticmethod
     def _fit_row_to_columns(line, columns):
@@ -964,7 +969,12 @@ class Manual:
         parts.append(''.join(current))
 
         columns = sum(1 for part in parts if part.strip())
-        return columns or None
+        if columns > 1:
+            return columns
+
+        # Вертикальных линеек нет — считаем колонки по их ширинам
+        widths = re.findall(r'm\{\s*[0-9.]+\s*cm\s*\}', text)
+        return len(widths) or None
 
     @staticmethod
     def _column_widths(spec_lines):
@@ -1033,7 +1043,8 @@ class Manual:
         if not widths:
             return None
         sep_cm = tabcolsep * 0.0353
-        rules_cm = 0.0141 * (columns + 1)
+        # вертикальных линеек в таблицах нет
+        rules_cm = 0.0
         return round(sum(widths) + 2 * sep_cm * columns + rules_cm, 3)
 
     @classmethod
@@ -1049,7 +1060,7 @@ class Manual:
         if not widths or not available_cm:
             return spec_lines, tabcolsep
 
-        rules_cm = 0.0141 * (columns + 1)
+        rules_cm = 0.0
         current = sum(widths)
         best = None
 
@@ -1085,13 +1096,31 @@ class Manual:
         return cls._rewrite_column_widths(spec_lines, new_widths), sep
 
     @staticmethod
-    def _stretch_widths(widths, target):
+    def _strip_vertical_rules(spec_lines):
+        """Убирает вертикальные линии из спецификации longtable."""
+        return [line.replace('|', '') for line in spec_lines]
+
+    @staticmethod
+    def _fit_sum(result, target):
+        """Округляет ширины до сотых и подгоняет сумму под target.
+
+        Иначе округление даёт расхождение в 0.01 см и при повторной
+        обработке ширины «плывут».
+        """
+        result = [round(value, 2) for value in result]
+        delta = round(target - sum(result), 2)
+        if delta and result:
+            result[-1] = round(result[-1] + delta, 2)
+        return result
+
+    @classmethod
+    def _stretch_widths(cls, widths, target):
         """Растягивает колонки до суммы target (см)."""
         current = sum(widths)
         if current <= 0 or target <= current:
-            return [round(value, 2) for value in widths]
+            return cls._fit_sum(widths, target)
         factor = target / current
-        return [round(value * factor, 2) for value in widths]
+        return cls._fit_sum([value * factor for value in widths], target)
 
     @classmethod
     def _shrink_widths(cls, widths, free):
@@ -1103,7 +1132,7 @@ class Manual:
         """
         result = [float(value) for value in widths]
         if sum(result) <= free:
-            return [round(value, 2) for value in result]
+            return cls._fit_sum(result, free)
 
         for _ in range(60):
             excess = sum(result) - free
@@ -1130,7 +1159,7 @@ class Manual:
             factor = free / sum(result)
             result = [value * factor for value in result]
 
-        return [round(value, 2) for value in result]
+        return cls._fit_sum(result, free)
 
     def _rebuild_region(self, lines, begin, end, blocks, build_body, headers,
                         default_spec, available_cm, use_default_spec=False):
@@ -1175,6 +1204,8 @@ class Manual:
         tabcolsep = self._current_tabcolsep(lines, begin, end)
         spec_lines, tabcolsep = self._fit_table_width(spec_lines, columns,
                                                       tabcolsep, available_cm)
+        # вертикальные линии в таблицах не рисуем
+        spec_lines = self._strip_vertical_rules(spec_lines)
 
         rebuilt = self._build_region(region, blocks, build_body, headers,
                                      spec_lines, caption_line, label,
