@@ -503,9 +503,6 @@ class Manual:
             if not body:
                 return None
 
-            Logger.info(f"Контент отличается - будет обновлён. "
-                        f"ФБ: {fb}, функция: {ln}, "
-                        f"блок: {settings_data.get('func_name')}")
             return body
 
         styled = self._apply_tables(
@@ -556,7 +553,6 @@ class Manual:
                 Logger.warning("Сгенерирована пустая таблица суммарных сигналов! "
                                "Оставляем старую.")
                 return None
-            Logger.info("Контент отличается - будет обновлён.")
             return body
 
         # Столбец «Наименование сигнала на ФСУ» можно отключить флагом
@@ -913,6 +909,17 @@ class Manual:
         return []
 
     @staticmethod
+    def _block_info(tag_line):
+        """Описание блока тега для сообщения в журнал."""
+        if not tag_line.startswith(START_SETTINGS_TAG):
+            return ''
+        try:
+            fb, ln = Manual._parse_start_tag(tag_line)
+        except ValueError:
+            return ''
+        return f" ФБ: {fb}, функция: {ln}"
+
+    @staticmethod
     def _skip_cell(cells, skip_column):
         """Убирает ячейку с номером skip_column (если он задан)."""
         if skip_column is None or not (0 <= skip_column < len(cells)):
@@ -1171,9 +1178,9 @@ class Manual:
             if target >= current:
                 # Свободное место есть — растягиваем таблицу на всю полосу
                 new_widths = cls._stretch_widths(widths, target)
-                Logger.info(f"Ширина таблицы: {current:.2f} -> "
-                            f"{sum(new_widths):.2f} см при полосе "
-                            f"{available_cm} см")
+                Logger.info(f"Ширина таблицы подогнана под полосу: "
+                            f"{current:.2f} -> {sum(new_widths):.2f} см "
+                            f"(полоса {available_cm} см)")
                 return (cls._rewrite_column_widths(spec_lines, new_widths),
                         round(step, 1))
             if target >= columns * cls.TABLE_COLUMN_MIN:
@@ -1410,8 +1417,16 @@ class Manual:
                 result.append(end_line)
                 continue
 
+            rows = self._fit_body(body, columns)
+            info = self._block_info(tag_line)
+            if rows != region[start + 1:end]:
+                Logger.info("Контент отличается - будет обновлён." + info)
+            else:
+                Logger.info("Контент не изменился - пропускаем обновление."
+                            + info)
+
             result.append(tag_line)
-            result.extend(self._fit_body(body, columns))
+            result.extend(rows)
             result.append(end_line)
 
         result.append('\\end{longtable}\n')
