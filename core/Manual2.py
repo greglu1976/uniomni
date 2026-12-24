@@ -210,6 +210,8 @@ class Manual:
         # \rowcolor{цвет} и \multicolumn оформление, текста не несут
         text = re.sub(r'\\rowcolor\s*\{[^{}]*\}', ' ', text)
         text = re.sub(r'\\multicolumn\s*\{[^{}]*\}\s*\{[^{}]*\}', ' ', text)
+        text = re.sub(r'\\(centering|raggedright|raggedleft|arraybackslash)\b',
+                      ' ', text)
         # \textcolor{цвет}{текст} — оставляем текст
         text = cls._unwrap_command(text, 'textcolor', argument=2)
         text = cls._unwrap_command(text, 'textbf')
@@ -529,6 +531,7 @@ class Manual:
             headers=SETTINGS_HEADERS,
             default_spec=SETTINGS_SPEC,
             use_default_spec=True,
+            use_default_headers=True,
         )
 
         if styled != content:
@@ -821,9 +824,16 @@ class Manual:
 
     def _raw_header_cells(self, region):
         """Ячейки шапки из файла — как есть, без обрезки."""
+        # Шапку ищем только до конца первой шапки / начала колонтитула или
+        # первого тега данных. Иначе в таблицах на \startTable ... \end{longtable}
+        # (где \endfirsthead скрыт внутри макроса) захватывается последняя
+        # строка данных.
         limit = len(region)
         for index, line in enumerate(region):
-            if '\\endfirsthead' in line:
+            stripped = line.lstrip()
+            if ('\\endfirsthead' in line or '\\endhead' in line
+                    or '\\endfoot' in line or '\\endlastfoot' in line
+                    or stripped.startswith('%===')):
                 limit = index
                 break
 
@@ -880,9 +890,16 @@ class Manual:
             return self._fit_header(self._skip_cell(list(headers), skip_column),
                                     columns)
 
+        # Шапку ищем только до конца первой шапки / начала колонтитула или
+        # первого тега данных. Иначе в таблицах на \startTable ... \end{longtable}
+        # (где \endfirsthead скрыт внутри макроса) захватывается последняя
+        # строка данных.
         limit = len(region)
         for index, line in enumerate(region):
-            if '\\endfirsthead' in line:
+            stripped = line.lstrip()
+            if ('\\endfirsthead' in line or '\\endhead' in line
+                    or '\\endfoot' in line or '\\endlastfoot' in line
+                    or stripped.startswith('%===')):
                 limit = index
                 break
 
