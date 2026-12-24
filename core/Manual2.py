@@ -13,6 +13,7 @@
 
 import os
 import re
+import shutil
 from pathlib import Path
 
 from core.SettingBlanc2 import SettingBlanc
@@ -134,6 +135,36 @@ class Manual:
     def _read_lines(self, path):
         with open(path, 'r', encoding='utf-8') as file:
             return file.readlines()
+
+    @staticmethod
+    def _write_lines_with_backup(path, lines):
+        """Сохраняет файл через временный и один раз делает копию *.orig.bak.
+
+        Копия создаётся только при первом изменении файла и никогда не
+        перезаписывается: даже после десятков прогонов в ней остаётся
+        исходная версия до вмешательства скрипта. Подкладывать её обратно
+        не требуется — таблицы пересобираются из данных и заголовков по
+        умолчанию и самовосстанавливаются при повторном запуске.
+        """
+        path = str(path)
+        backup_path = path + '.orig.bak'
+        if not os.path.exists(backup_path):
+            shutil.copy2(path, backup_path)
+            Logger.info(f"Сохранена исходная копия файла: {backup_path}")
+
+        tmp_path = path + '.tmp'
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as file:
+                file.writelines(lines)
+            try:
+                os.replace(tmp_path, path)
+            except OSError:
+                # Сетевые шары иногда не позволяют атомарный replace
+                with open(path, 'w', encoding='utf-8') as file:
+                    file.writelines(lines)
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
     # ---------------------------------------------- вспомогательные разборы
 
@@ -429,8 +460,8 @@ class Manual:
         """Строки latex-таблицы уставок по данным одного ФБ.
 
         Возвращаются только строки данных (и заголовки подразделов):
-        окружение longtable, шапка и колонтитулы остаются в файле
-        приложения на своих местах.
+        окружение longtable, шапка и колонтитулы пересобираются
+        при обновлении таблицы.
         """
         def render_row(row):
             suffix = row.get("suffix")
@@ -535,8 +566,7 @@ class Manual:
         )
 
         if styled != content:
-            with open(path, 'w', encoding='utf-8') as file:
-                file.writelines(styled)
+            self._write_lines_with_backup(path, styled)
             Logger.info(f"Файл обновлён: {path}")
         else:
             Logger.info(f"Изменений в файле нет: {path}")
@@ -599,8 +629,7 @@ class Manual:
         )
 
         if styled != content:
-            with open(path_to_tex, 'w', encoding='utf-8') as file:
-                file.writelines(styled)
+            self._write_lines_with_backup(path_to_tex, styled)
             Logger.info(f"Файл обновлён: {path_to_tex}")
         else:
             Logger.info(f"Изменений в файле нет: {path_to_tex}")
